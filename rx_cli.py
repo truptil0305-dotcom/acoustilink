@@ -5,6 +5,7 @@ from pathlib import Path
 
 from acoustilink.audio_io import load_wav, record_audio
 from acoustilink.config import SAMPLE_RATE
+from acoustilink.live_feed import publish_decoded_alert
 from acoustilink.modem import decode_waveform
 
 
@@ -23,6 +24,8 @@ def main() -> None:
         fs = SAMPLE_RATE
 
     res = decode_waveform(rx, fs=fs)
+    if res.sync_found or res.success:
+        publish_decoded_alert(res, room_label="CLI Receiver", ack_sent="NONE", source="rx_cli")
     print(
         f"[RX] Sync={res.sync_found} (peak={res.sync_peak_ratio:.1f}) | "
         f"Header={res.header_ok} ({res.mode_name}) | CRC={res.crc_ok} | "

@@ -10,6 +10,7 @@ import time
 from acoustilink.ack import generate_ack_waveform, generate_nack_waveform
 from acoustilink.audio_io import play_waveform, record_until_frame_complete
 from acoustilink.config import SAMPLE_RATE
+from acoustilink.live_feed import publish_decoded_alert
 from acoustilink.modem import decode_waveform
 
 
@@ -40,6 +41,7 @@ def main() -> None:
 
         if res.success:
             print(f"✅ [RX-ACK] DECODED MESSAGE: {res.text}")
+            publish_decoded_alert(res, room_label="Live Gateway", ack_sent="ACK SENT", source="reliable_rx")
             time.sleep(args.turnaround)
             print("[RX-ACK] Playing orthogonal acoustic ACK chirp back to Sender...")
             play_waveform(ack_wave, fs=SAMPLE_RATE, blocking=True)
@@ -47,6 +49,7 @@ def main() -> None:
                 return
         elif res.sync_found:
             print(f"❌ [RX-ACK] Frame corrupted ({res.error_reason}). Playing acoustic NACK chirp...")
+            publish_decoded_alert(res, room_label="Live Gateway", ack_sent="NACK SENT", source="reliable_rx")
             time.sleep(args.turnaround)
             play_waveform(nack_wave, fs=SAMPLE_RATE, blocking=True)
         else:

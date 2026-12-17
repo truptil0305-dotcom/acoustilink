@@ -232,3 +232,43 @@ def test_real_room_logger_append_summarize_and_plot(tmp_path):
     saved = plot_real_room_summary(summary, out_png=png_path)
     assert saved is not None and saved.exists()
 
+
+def test_auto_sensors_and_live_mobile_feed(tmp_path):
+    from acoustilink.live_feed import (
+        acknowledge_latest_alert,
+        generate_qr_png_bytes,
+        load_live_alerts,
+        publish_decoded_alert,
+    )
+    from acoustilink.sensors import sample_live_sensor
+
+    r_cnc = sample_live_sensor("industrial_auto", step=2)
+    r_host = sample_live_sensor("host_system", step=2)
+    assert 10.0 <= r_cnc.telemetry.temperature_c <= 120.0
+    assert 10.0 <= r_host.telemetry.temperature_c <= 120.0
+
+    # Roundtrip auto sensor packet and publish to live mobile alert feed
+    tx = encode_message(telemetry=r_cnc.telemetry, mode=MODES_BY_ID[1], use_fec=True)
+    cfg = ChannelConfig(scenario="quiet", distance_m=1.0, noise_rms=0.01)
+    rx, _, _ = simulate_channel(tx.waveform, cfg, rng=np.random.default_rng(88))
+    res = decode_waveform(rx, use_fec=True)
+    assert res.success
+
+    feed_path = tmp_path / "live_alerts.json"
+    entry = publish_decoded_alert(res, room_label="Bay-3", ack_sent="ACK SENT", feed_path=feed_path)
+    assert entry["success"]
+    assert entry["temperature_c"] == r_cnc.telemetry.temperature_c
+
+    loaded = load_live_alerts(feed_path)
+    assert loaded["latest"]["room_label"] == "Bay-3"
+    assert not loaded["latest"]["worker_acked"]
+
+    acknowledge_latest_alert(worker_name="Ravi-Tech", feed_path=feed_path)
+    loaded2 = load_live_alerts(feed_path)
+    assert loaded2["latest"]["worker_acked"]
+    assert "Ravi-Tech" in loaded2["latest"]["worker_ack_by"]
+
+    qr_bytes = generate_qr_png_bytes("http://192.168.1.10:8504")
+    assert qr_bytes is not None and qr_bytes[:4] == b"\x89PNG"
+
+

@@ -43,8 +43,17 @@ pip install -r requirements.txt
 # 2. Train the Random Forest controller (or use the pre-trained models/acoustilink_rf.joblib)
 python train_model.py
 
-# 3. Launch the Interactive Dashboard (runs 100% offline at http://localhost:8501)
-streamlit run dashboard.py
+# 3. Launch the Interactive Dashboards (runs offline on your laptops)
+#    Laptop 1 (Automatic Sensor Transmitter):
+streamlit run tx_dashboard.py --server.port 8501
+
+#    Laptop 2 (HEITEC SCADA Receiver + Live Worker Personal Phone Server + QR Code):
+python launch_receiver_and_mobile.py
+#    -> Open http://localhost:8502 on Laptop 2
+#    -> Workers/Judges scan the QR code on Laptop 2 to open http://<Laptop2-IP>:8504 on their phones!
+
+#    Benchmarks & Real-Room Proof Dashboard:
+streamlit run bench_dashboard.py --server.port 8503
 ```
 
 ### Live Two-Laptop Hardware Commands

@@ -56,6 +56,8 @@ from acoustilink.real_logger import (
     load_real_results,
     summarize_real_results,
 )
+from acoustilink.live_feed import publish_decoded_alert
+from acoustilink.sensors import sample_live_sensor
 
 st.set_page_config(
     page_title="AcoustiLink | Industrial Acoustic Data Monitoring",
@@ -580,23 +582,15 @@ def main() -> None:
                 unsafe_allow_html=True,
             )
 
-        # Row 2: Machine & Acoustic Link Status Gauges (matching HEITEC Machine Status Row)
-        st.markdown('<div class="section-hdr">▾ Machine &amp; Acoustic Link Status</div>', unsafe_allow_html=True)
+        # Row 2: Decoded Machine Telemetry & Acoustic Link Output
+        st.markdown('<div class="section-hdr">▾ Decoded Machine Telemetry Output &amp; Acoustic Link Status</div>', unsafe_allow_html=True)
 
-        temp_display = (
-            lr["res_ai"].telemetry.temperature_c
-            if (lr and lr["res_ai"].telemetry)
-            else 65.4
-        )
-        snr_display = lr["res_ai"].estimated_snr_db if lr else 4.2
-        conf_display = (
-            max(lr["decision"].probabilities.values()) * 100.0
-            if lr
-            else 92.0
-        )
-        airtime_display = lr["total_ai_time"] if lr else 2.37
-        state_text = "RUNNING" if (not lr or lr["res_ai"].success) else "CRC FAIL"
-        state_cls = "val-green" if state_text == "RUNNING" else "val-red"
+        dec_telem = lr["res_ai"].telemetry if (lr and lr["res_ai"].success) else None
+        temp_display = dec_telem.temperature_c if dec_telem else 0.0
+        snr_display = lr["res_ai"].estimated_snr_db if lr else 0.0
+        conf_display = max(lr["decision"].probabilities.values()) * 100.0 if lr else 0.0
+        state_text = "WAITING" if not lr else ("RUNNING" if lr["res_ai"].success else "CRC FAIL")
+        state_cls = "val-cyan" if state_text == "WAITING" else ("val-green" if state_text == "RUNNING" else "val-red")
         psr_cls = "val-green" if pass_rate >= 90 else ("val-amber" if pass_rate >= 60 else "val-red")
 
         s1, s2, s3, s4, s5, s6 = st.columns(6)
@@ -613,13 +607,13 @@ def main() -> None:
             )
         with s2:
             st.plotly_chart(
-                make_arc_gauge("Temperature", temp_display, 0, 120, "°C", ACCENT_CYAN, danger_threshold=85),
+                make_arc_gauge("Decoded Temp", temp_display, 0, 120, "°C", ACCENT_CYAN, danger_threshold=80),
                 use_container_width=True,
                 config={"displayModeBar": False},
             )
         with s3:
             st.plotly_chart(
-                make_arc_gauge("Est. Link SNR", snr_display, -15, 30, "dB", ACCENT_GREEN),
+                make_arc_gauge("Measured SNR", snr_display, -15, 30, "dB", ACCENT_GREEN),
                 use_container_width=True,
                 config={"displayModeBar": False},
             )
@@ -630,12 +624,18 @@ def main() -> None:
                 config={"displayModeBar": False},
             )
         with s5:
+            if dec_telem:
+                err_txt = f"E{dec_telem.error_code:02d}"
+                err_sub = INDUSTRIAL_STATUS_CODES.get(dec_telem.status_code, "Unknown")
+                err_cls = "val-red" if dec_telem.priority else "val-green"
+            else:
+                err_txt, err_sub, err_cls = "--", "Awaiting decoded frame", "val-white"
             st.markdown(
                 f"""
                 <div class="scada-card-tall">
-                    <div class="card-title"><span class="dot-amber"></span> TX Power / Airtime</div>
-                    <div class="card-val val-white" style="font-size:1.65rem;">{airtime_display:.2f} <span style="font-size:0.95rem; color:#94a3b8;">sec</span></div>
-                    <div class="card-sub">Matched RMS: {TX_RMS_TARGET:.2f}</div>
+                    <div class="card-title"><span class="dot-amber"></span> Decoded Error / Status</div>
+                    <div class="card-val {err_cls}" style="font-size:1.65rem;">{err_txt}</div>
+                    <div class="card-sub">{err_sub}</div>
                 </div>
                 """,
                 unsafe_allow_html=True,
@@ -654,39 +654,33 @@ def main() -> None:
 
         st.divider()
 
-        # Payload Builder + Transmit Actions
+        # Automatic Sensor Source + Transmit Actions (No manual Temp/Status/Error typing!)
+        if "auto_step" not in st.session_state:
+            st.session_state.auto_step = 0
         col_msg, col_info = st.columns([2.2, 1.0])
         with col_msg:
             if payload_type.startswith("Compact"):
-                c1, c2, c3, c4 = st.columns(4)
-                dev_id = c1.number_input("Machine ID", min_value=1, max_value=99, value=1)
-                temp_c = c2.number_input("Temp (°C)", min_value=-20.0, max_value=200.0, value=65.4, step=0.5)
-                stat_code = c3.selectbox(
-                    "Status",
-                    list(INDUSTRIAL_STATUS_CODES.keys()),
-                    index=1,
-                    format_func=lambda k: f"{k}: {INDUSTRIAL_STATUS_CODES[k]}",
+                sensor_src = st.selectbox(
+                    "Automatic Sensor Feed (No Manual Entry)",
+                    ["industrial_auto", "host_system"],
+                    format_func=lambda s: "🤖 Live CNC-M01 Automatic Sensor Stream" if s == "industrial_auto" else "💻 Real Laptop CPU / Thermal Sensor",
                 )
-                err_code = c4.number_input("Error Code", min_value=0, max_value=99, value=4)
-                telemetry = IndustrialTelemetry(
-                    device_id=int(dev_id),
-                    temperature_c=float(temp_c),
-                    status_code=int(stat_code),
-                    error_code=int(err_code),
-                    priority=int(high_priority),
-                )
+                reading = sample_live_sensor(source=sensor_src, step=st.session_state.auto_step + 1)
+                telemetry = reading.telemetry
+                if high_priority:
+                    telemetry.priority = 1
                 human_preview = telemetry.to_human_text()
                 message_text = ""
                 saved_pct = (1 - len(telemetry.pack()) / len(human_preview.encode("utf-8"))) * 100
-                st.info(
-                    f"**Compact Binary Telemetry:** `{len(telemetry.pack())} B` vs "
-                    f"`{len(human_preview.encode('utf-8'))} B` text (**{saved_pct:.1f}% airtime saved**) → `{human_preview}`"
+                st.caption(
+                    f"Source: **{reading.source_name}** ({reading.extra_metric_label}: {reading.extra_metric_value}) · "
+                    f"Auto-packed into `{len(telemetry.pack())} B` (**{saved_pct:.1f}% airtime saved**) — decoded output appears above after transmission."
                 )
             else:
                 telemetry = None
                 message_text = st.text_input(
-                    "Message to Transmit",
-                    value="M01, 65.4C, maintenance required, E04",
+                    "Custom Text Message (Judge Test)",
+                    value="HELLO IEEE 2026 — ACOUSTILINK",
                     max_chars=120,
                 )
 
@@ -726,6 +720,7 @@ def main() -> None:
                 st.error(f"Decode failed: {res.error_reason}")
 
         if run_head_to_head:
+            st.session_state.auto_step += 1
             cfg = ChannelConfig(
                 scenario=scenario,
                 distance_m=distance_m,
@@ -786,6 +781,7 @@ def main() -> None:
 
             gp_val = (tx_ai.useful_bits / total_ai_time) if res_ai.success else 0.0
             st.session_state.goodput_history = (st.session_state.goodput_history + [round(gp_val, 2)])[-16:]
+            publish_decoded_alert(res_ai, room_label=f"Sim ({scenario})", ack_sent="ACK" if res_ai.success else "NACK", source="dashboard")
 
             st.session_state.last_run = {
                 "noise_prof": noise_prof,
