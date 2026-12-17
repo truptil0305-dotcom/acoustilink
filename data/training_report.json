@@ -1,0 +1,22 @@
+{
+  "train_sessions": 150,
+  "session_split_accuracy": 0.8333,
+  "unseen_mixed_eval": {
+    "unseen_sessions": 24,
+    "fixed_fsk_psr_pct": 41.7,
+    "rule_table_psr_pct": 100.0,
+    "ml_controller_psr_pct": 100.0,
+    "fixed_fsk_goodput_bps": 9.76,
+    "rule_table_goodput_bps": 6.69,
+    "ml_controller_goodput_bps": 20.25
+  },
+  "class_distribution": {
+    "FSK_FAST_LOW": 86,
+    "FSK_FAST_HIGH": 49,
+    "FSK_MID_MID": 1,
+    "FSK_SLOW_HIGH": 1,
+    "CSS_ROBUST": 2,
+    "CSS_LONGRANGE": 11
+  },
+  "training_time_sec": 81.1
+}
