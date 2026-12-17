@@ -177,13 +177,17 @@ class AdaptiveMLController:
         for cls_id, p in zip(classes, proba):
             prob_map[MODES_BY_ID[int(cls_id)].name] = float(p)
 
-        chosen_id = int(classes[int(np.argmax(proba))])
+        ml_id = int(classes[int(np.argmax(proba))])
+        ml_mode = MODES_BY_ID[ml_id]
+        ml_conf_pct = prob_map[ml_mode.name] * 100.0
 
-        # Priority override: critical industrial alerts step down at least one extra safety tier
+        # Priority override: step to the next safer tier while preserving band avoidance
+        priority_upgrade_map = {0: 2, 1: 3, 2: 4, 3: 4, 4: 5, 5: 5}
+        chosen_id = ml_id
         priority_note = ""
-        if high_priority and chosen_id < 4:
-            chosen_id = min(5, chosen_id + 1)
-            priority_note = " (upgraded +1 robustness tier for CRITICAL priority)"
+        if high_priority and ml_id < 5:
+            chosen_id = priority_upgrade_map[ml_id]
+            priority_note = f" -> upgraded to {MODES_BY_ID[chosen_id].name} for CRITICAL priority"
 
         mode = MODES_BY_ID[chosen_id]
         dt_ms = (time.perf_counter() - t0) * 1000.0
@@ -204,9 +208,8 @@ class AdaptiveMLController:
 
         top_label, _, top_val = top_drivers[0]
         rationale = (
-            f"ML selected {mode.name} ({mode.short_label}) with "
-            f"{prob_map[mode.name]*100:.0f}% confidence — top driver: {top_label} ({top_val:.1f})"
-            f"{priority_note}."
+            f"ML selected {ml_mode.name} ({ml_conf_pct:.0f}% confidence){priority_note} "
+            f"— top driver: {top_label} ({top_val:.1f})."
         )
 
         return ControllerDecision(

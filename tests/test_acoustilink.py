@@ -118,3 +118,117 @@ def test_trained_ml_controller_loads_and_explains():
 
     rule = RuleTableController().select_mode(extract_noise_features(ambient))
     assert rule.mode.mode_id in MODES_BY_ID
+
+
+def test_ack_nack_detection_and_separation():
+    from acoustilink.ack import (
+        detect_ack_or_nack,
+        generate_ack_waveform,
+        generate_nack_waveform,
+    )
+
+    cfg = ChannelConfig(scenario="machine", distance_m=2.5, noise_rms=0.22, echo_strength=0.30)
+    rng = np.random.default_rng(101)
+
+    rx_ack, _, _ = simulate_channel(generate_ack_waveform(), cfg, rng=rng)
+    res_ack = detect_ack_or_nack(rx_ack)
+    assert res_ack.status == "ACK"
+
+    rx_nack, _, _ = simulate_channel(generate_nack_waveform(), cfg, rng=rng)
+    res_nack = detect_ack_or_nack(rx_nack)
+    assert res_nack.status == "NACK"
+
+    _, silence_noise, _ = simulate_channel(np.zeros(4800, dtype=np.float32), cfg, rng=rng)
+    res_to = detect_ack_or_nack(silence_noise)
+    assert res_to.status == "TIMEOUT"
+
+
+def test_closed_loop_burst_jam_self_healing_recovery():
+    from acoustilink.ack import run_simulated_closed_loop
+
+    ctrl = AdaptiveMLController.load(DEFAULT_MODEL_PATH) if DEFAULT_MODEL_PATH.exists() else None
+    telem = IndustrialTelemetry(device_id=2, temperature_c=78.5, status_code=2, error_code=11, priority=1)
+    cfg = ChannelConfig(scenario="speech", distance_m=2.0, noise_rms=0.20, echo_strength=0.25)
+
+    res = run_simulated_closed_loop(
+        channel_cfg=cfg,
+        ml_controller=ctrl,
+        telemetry=telem,
+        start_mode_id=1,
+        max_retries=3,
+        force_first_attempt_burst_jam=True,
+        rng=np.random.default_rng(2026),
+    )
+    assert res.delivered
+    assert res.acknowledged
+    assert res.total_attempts >= 2
+    assert res.attempts[0].feedback_heard.status != "ACK"
+    assert res.attempts[-1].feedback_heard.status == "ACK"
+    assert "M02" in res.decoded_text
+
+
+def test_real_room_logger_append_summarize_and_plot(tmp_path):
+    from acoustilink.real_logger import (
+        RealTrialRecord,
+        append_real_trial,
+        load_real_results,
+        plot_real_room_summary,
+        summarize_real_results,
+    )
+
+    csv_path = tmp_path / "real_room_results.csv"
+    png_path = tmp_path / "real_room_comparison.png"
+
+    for i in range(1, 5):
+        append_real_trial(
+            RealTrialRecord(
+                room_label="Hall-A",
+                distance_m=2.0,
+                noise_type="speech",
+                strategy="Fixed FSK (Baseline)",
+                trial_num=i,
+                mode_used="FSK_FAST_LOW",
+                success=(i == 1),
+                crc_ok=(i == 1),
+                rs_corrected_bytes=0,
+                raw_ber=0.0 if i == 1 else 0.12,
+                est_snr_db=-2.5,
+                airtime_sec=2.1,
+                goodput_bps=22.8 if i == 1 else 0.0,
+                ack_received=(i == 1),
+            ),
+            csv_path=csv_path,
+        )
+        append_real_trial(
+            RealTrialRecord(
+                room_label="Hall-A",
+                distance_m=2.0,
+                noise_type="speech",
+                strategy="AcoustiLink ML (Adaptive)",
+                trial_num=i,
+                mode_used="FSK_FAST_HIGH",
+                success=True,
+                crc_ok=True,
+                rs_corrected_bytes=1,
+                raw_ber=0.002,
+                est_snr_db=3.5,
+                airtime_sec=2.4,
+                goodput_bps=20.0,
+                ack_received=True,
+            ),
+            csv_path=csv_path,
+        )
+
+    df = load_real_results(csv_path)
+    assert len(df) == 8
+    summary = summarize_real_results(df)
+    assert len(summary) == 2
+    ml_row = summary[summary["Strategy"] == "AcoustiLink ML (Adaptive)"].iloc[0]
+    fsk_row = summary[summary["Strategy"] == "Fixed FSK (Baseline)"].iloc[0]
+    assert ml_row["PSR (%)"] == 100.0
+    assert ml_row["ACK Rate (%)"] == 100.0
+    assert fsk_row["PSR (%)"] == 25.0
+
+    saved = plot_real_room_summary(summary, out_png=png_path)
+    assert saved is not None and saved.exists()
+

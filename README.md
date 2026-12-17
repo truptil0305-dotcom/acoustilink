@@ -21,10 +21,13 @@
 4. **Acoustic Channel Digital Twin & Hardware Tools (`acoustilink/channel.py`, `sweep_test.py`, `tx_cli.py`, `rx_cli.py`)**:
    - Simulates distance attenuation (`-6 dB/doubling`), multipath room echo (RIR), speaker/mic bandpass roll-off, mild soft clipping, and 7 realistic noise environments.
    - Includes `sweep_test.py` to calibrate real laptop speaker/mic passbands in 30 seconds.
-5. **Interactive Streamlit Dashboard (`dashboard.py`)**:
-   - Live Break-and-Recover side-by-side demo with playable WAV audio & real-time spectrograms.
-   - Explainable AI (XAI) panel showing 12-band room noise & driving features.
-   - One-Click Noise Benchmark & Headline Distance-vs-Reliability Chart with CSV export.
+5. **Two-Way Acoustic ACK/NACK & Closed-Loop Auto-Retry (`acoustilink/ack.py`, `reliable_tx.py`, `reliable_rx.py`)**:
+   - Receiver replies with a 200 ms high-band V-chirp **ACK** (`3.8 -> 6.2 -> 3.8 kHz`, +26.8 dB processing gain) on CRC pass, or an inverted-V **NACK** on corruption.
+   - Sender automatically steps down the mode ladder and retransmits until acoustically acknowledged.
+6. **Real-Room Hardware Experiment Logger (`acoustilink/real_logger.py`, `real_experiment.py`)**:
+   - Guided two-laptop and loopback experiment logger that writes real over-the-air measurements to `data/real_room_results.csv`, aggregates PSR ± 1 SE / Goodput / ACK Rate, and exports `data/real_room_comparison.png`.
+7. **Interactive 7-Tab Streamlit Dashboard (`dashboard.py`)**:
+   - Live Break-and-Recover side-by-side demo, Explainable AI (XAI) panel, One-Click Noise & Distance Benchmarks, Closed-Loop Two-Way Acoustic ACK Demo, Real-Room Hardware Log viewer & Quick-Log form, and Protocol Q&A.
 
 ---
 
@@ -49,17 +52,31 @@ streamlit run dashboard.py
 # Step A: Measure your real laptop speaker/mic passband (generates data/sweep_response.png)
 python sweep_test.py             # Add --simulate to test without speaker/mic
 
-# Step B: Laptop 2 (Receiver) listens on microphone
+# Step B: Basic One-Way Live Transfer
+#   Laptop 2 (Receiver):
 python rx_cli.py --duration 8
-
-# Step C: Laptop 1 (Transmitter) senses room noise, picks best mode via ML, and plays acoustic frame
+#   Laptop 1 (Sender):
 python tx_cli.py --compact --encrypt --priority
 
-# Or test full round-trip on one laptop without speaker/mic:
-python tx_cli.py --sim --compact --scenario machine --distance 3.0
+# Step C: Closed-Loop Two-Way Acoustic ACK & Automatic Self-Healing Retry
+#   Laptop 2 (Auto-ACK Receiver):
+python reliable_rx.py --duration 8 --rounds 4 --stop-on-success
+#   Laptop 1 (Self-Healing Sender):
+python reliable_tx.py --compact --encrypt --priority --max-retries 3
+#   Or test closed-loop burst-jam recovery on one laptop without speaker/mic:
+python reliable_tx.py --sim --compact --burst-jam --scenario speech
+
+# Step D: Automated Real-Room Hardware Experiment Logger (saves to data/real_room_results.csv)
+#   Laptop 2 (Receiver + CSV Logger):
+python real_experiment.py --role rx --room "Hall-A" --distance 2.0 --noise speech --strategy acoustilink_ml --trials 10 --with-ack
+#   Laptop 1 (Sender):
+python real_experiment.py --role tx --distance 2.0 --strategy acoustilink_ml --trials 10 --with-ack
+#   Export slide chart (data/real_room_comparison.png):
+python real_experiment.py --role summary
 ```
 
 ### Run Automated Verification Tests
 ```bash
 pytest -v
 ```
+
